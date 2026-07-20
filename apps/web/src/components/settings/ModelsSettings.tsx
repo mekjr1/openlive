@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { KeyRound, Check, Trash2, Eye, EyeOff, Brain, Zap, AlertTriangle, ChevronDown } from "lucide-react";
 // Pure subpaths only — the barrel pulls in catalog/models (node:fs), which can't
@@ -22,7 +22,15 @@ const hasVision = (providerId: string, m: ModelInfo) => m.vision ?? modelVision(
 
 // Every provider the harness supports. `protocol` drives which reasoning efforts
 // a model can take.
-const PROVIDERS = BUILTIN_PROVIDERS.map((p) => ({ id: p.id, name: p.name, protocol: p.protocol, keyless: !!p.keyless }));
+const PROVIDERS = BUILTIN_PROVIDERS.map((p) => ({
+  id: p.id,
+  name: p.name,
+  protocol: p.protocol,
+  keyless: !!p.keyless,
+  apiKeyOptional: !!p.apiKeyOptional,
+  agentApi: p.agentApi,
+  baseURL: p.baseURL,
+}));
 
 // API-key entry bound to one provider (by registry id).
 function ProviderKey({ kind }: { kind: string }) {
@@ -31,23 +39,46 @@ function ProviderKey({ kind }: { kind: string }) {
   const row = providers.find((p) => p.kind === kind);
   const info = PROVIDERS.find((p) => p.id === kind);
   const [key, setKey] = useState("");
+  const [baseURL, setBaseURL] = useState("");
+  useEffect(() => {
+    setKey("");
+    setBaseURL(row?.baseURL ?? info?.baseURL ?? "");
+  }, [info?.baseURL, kind, row?.baseURL]);
   const refresh = () => { qc.invalidateQueries({ queryKey: ["providers"] }); qc.invalidateQueries({ queryKey: ["models"] }); };
-  const save = useMutation({ mutationFn: () => api.setProviderKey(kind, key.trim()), onSuccess: () => { setKey(""); refresh(); } });
+  const save = useMutation({
+    mutationFn: () => api.configureProvider(kind, {
+      apiKey: key.trim() || undefined,
+      baseURL: info?.agentApi === "nanobot" ? baseURL.trim() : undefined,
+    }),
+    onSuccess: () => { setKey(""); refresh(); },
+  });
   const remove = useMutation({ mutationFn: () => api.removeProviderKey(row!.id), onSuccess: refresh });
 
-  if (info?.keyless) return <p className="text-label text-muted-foreground">No key needed — {info.name} is a local provider.</p>;
+  if (info?.keyless && info.agentApi !== "nanobot") {
+    return <p className="text-label text-muted-foreground">No key needed — {info.name} is a local provider.</p>;
+  }
+
+  const needsEndpoint = info?.agentApi === "nanobot";
+  const canSave = needsEndpoint ? !!baseURL.trim() : !!key.trim();
 
   return (
     <div className="flex flex-col gap-2">
+      {needsEndpoint && (
+        <input value={baseURL} onChange={(e) => setBaseURL(e.target.value)} type="url"
+          placeholder="http://127.0.0.1:8900/v1" aria-label="Nanobot API URL"
+          className="h-9 w-full rounded-lg border border-border bg-card px-3 text-label text-foreground outline-none focus:border-border-heavy" />
+      )}
       <div className="flex items-center gap-2">
         <div className="flex h-9 flex-1 items-center gap-2 rounded-lg border border-border bg-card px-3 text-label text-muted-foreground">
-          {row?.hasKey ? <><Check className="size-3.5 text-success" /> Key set · ••••{row.keyLast4}</> : "No key set"}
+          {row?.hasKey
+            ? <><Check className="size-3.5 text-success" /> Key set · ••••{row.keyLast4}</>
+            : info?.apiKeyOptional ? "No key — suitable for localhost or an SSH tunnel" : "No key set"}
         </div>
         <input value={key} onChange={(e) => setKey(e.target.value)} type="password" name={`${kind}-api-key`}
-          placeholder={`Paste ${info?.name ?? kind} key`} aria-label={`${info?.name ?? kind} API key`}
-          onKeyDown={(e) => { if (e.key === "Enter" && key.trim()) save.mutate(); }}
+          placeholder={info?.apiKeyOptional ? "Optional API key" : `Paste ${info?.name ?? kind} key`} aria-label={`${info?.name ?? kind} API key`}
+          onKeyDown={(e) => { if (e.key === "Enter" && canSave) save.mutate(); }}
           className="h-9 flex-1 rounded-lg border border-border bg-card px-3 text-label text-foreground outline-none focus:border-border-heavy" />
-        <button onClick={() => save.mutate()} disabled={!key.trim() || save.isPending}
+        <button onClick={() => save.mutate()} disabled={!canSave || save.isPending}
           className="flex h-9 items-center gap-1.5 rounded-lg bg-foreground px-3.5 text-body font-medium text-background transition hover:opacity-90 disabled:opacity-30">
           {save.isSuccess ? <Check className="size-4" /> : <KeyRound className="size-4" />} Save
         </button>
@@ -92,8 +123,13 @@ function VisionModelPicker() {
   });
 
   // Default the provider box to a keyed provider so the model list isn't empty.
-  const vProvider = settings?.visionProviderId
-    ?? providers.find((p) => p.isDefault)?.kind ?? providers[0]?.kind ?? PROVIDERS[0]!.id;
+  const visionProviders = PROVIDERS.filter((provider) => !provider.agentApi);
+  const configuredVisionProvider = providers.find(
+    (provider) => provider.isDefault && visionProviders.some((candidate) => candidate.id === provider.kind),
+  )?.kind;
+  const vProvider = settings?.visionProviderId && visionProviders.some((provider) => provider.id === settings.visionProviderId)
+    ? settings.visionProviderId
+    : configuredVisionProvider ?? visionProviders[0]!.id;
   const { data: models = [] } = useQuery({ queryKey: ["models", vProvider], queryFn: () => api.models(vProvider), enabled: !!vProvider });
 
   // Only vision-capable models make sense here.
@@ -106,7 +142,7 @@ function VisionModelPicker() {
       <select value={vProvider} aria-label="Vision provider"
         onChange={(e) => save.mutate({ visionProviderId: e.target.value, visionModel: "" })}
         className="ol-select h-9 w-full rounded-lg border border-border bg-card px-3 text-label text-foreground outline-none focus:border-border-heavy">
-        {PROVIDERS.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}
+        {visionProviders.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}
       </select>
       <SearchSelect value={settings?.visionModel ?? ""} onChange={(id) => save.mutate({ visionModel: id })}
         options={options} placeholder={models.length ? "None — use the live model to see" : "Add a key to load models…"}

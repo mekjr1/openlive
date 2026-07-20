@@ -11,13 +11,26 @@ type Frame = { data: string; mime: string; source?: "camera" | "screen" };
  *  a text-only live model can still "see". One extra round-trip — only taken when
  *  the user has configured a vision model. Returns "" on failure (caller falls
  *  back to attaching the frames to the live model directly). */
-async function describeFrames(v: ResolvedLive, userText: string, frames: Frame[], sources: string, signal: AbortSignal): Promise<string> {
+async function describeFrames(
+  v: ResolvedLive,
+  userText: string,
+  frames: Frame[],
+  sources: string,
+  signal: AbortSignal,
+  sessionId?: string,
+): Promise<string> {
   const messages: Message[] = [
     { role: "system", text: `You are the eyes of a voice assistant. In 1-3 tight sentences, state exactly what is visible in the user's ${sources} right now — objects, on-screen text, layout, what the person is doing. No preamble, no "the image". If it's blank or unreadable, say so plainly.` },
     { role: "user", text: userText ? `The user said: "${userText}". What's visible?` : "What's visible right now?", images: frames.map((f) => ({ data: f.data, mime: f.mime })) },
   ];
   const turn = await collectTurn(
-    streamProvider(v.provider, v.apiKey ?? undefined, { model: v.model, messages, tools: [], maxTokens: 512 }, signal),
+    streamProvider(v.provider, v.apiKey ?? undefined, {
+      model: v.model,
+      messages,
+      tools: [],
+      maxTokens: 512,
+      sessionId: sessionId ? `${sessionId}:vision` : undefined,
+    }, signal),
     () => {}, // its text is not spoken; we fold the description into the live turn
   );
   return turn.text.trim();
@@ -32,7 +45,7 @@ const MAX_STEPS = 6;
 export class LiveTurnRunner {
   private messages: Message[];
 
-  constructor(private extraTools: OpenLiveTool[]) {
+  constructor(private extraTools: OpenLiveTool[], private sessionId?: string) {
     this.messages = [{ role: "system", text: buildLivePrompt() }];
   }
 
@@ -50,12 +63,19 @@ export class LiveTurnRunner {
     let resolved;
     try { resolved = resolveLive(); } catch { return; }
     const { provider, model, apiKey } = resolved;
-    if (!model || (!apiKey && !provider.keyless)) return;
+    if (provider.agentApi === "nanobot") return;
+    if (!model || (!apiKey && !provider.keyless && !provider.apiKeyOptional)) return;
     const tools = [...buildOpenLiveTools({ emit: async () => {} }), ...this.extraTools];
     const toolDefs = tools.map(({ name, description, parameters }) => ({ name, description, parameters }));
     try {
       // maxTokens:1 — we only want the prefill (cache write); the output is discarded.
-      const gen = streamProvider(provider, apiKey ?? undefined, { model, messages: this.messages, tools: toolDefs, maxTokens: 1 }, signal);
+      const gen = streamProvider(provider, apiKey ?? undefined, {
+        model,
+        messages: this.messages,
+        tools: toolDefs,
+        maxTokens: 1,
+        sessionId: this.sessionId,
+      }, signal);
       for await (const ev of gen) { void ev; if (signal.aborted) break; }
     } catch { /* cold first turn is the fallback */ }
   }
@@ -75,7 +95,7 @@ export class LiveTurnRunner {
   async runTurn(userText: string, frames: { data: string; mime: string; source?: "camera" | "screen" }[], emit: Emit, signal: AbortSignal): Promise<void> {
     const { provider, model, apiKey, effort } = resolveLive();
     if (!model) { await emit({ type: "error", message: "No model selected. Open Settings and pick a provider + model." }); return; }
-    if (!apiKey && !provider.keyless) { await emit({ type: "error", message: `No API key for ${provider.name}. Add one in Settings.` }); return; }
+    if (!apiKey && !provider.keyless && !provider.apiKeyOptional) { await emit({ type: "error", message: `No API key for ${provider.name}. Add one in Settings.` }); return; }
     // Attach frames from any active visual source (camera and/or screen — both can
     // be on). We do NOT gate on a hardcoded vision list: the frames go to whatever
     // model is picked, and if the provider genuinely can't take images it surfaces
@@ -90,7 +110,7 @@ export class LiveTurnRunner {
       const vision = resolveVision();
       let described = "";
       if (vision && vision.model !== model) {
-        try { described = await describeFrames(vision, userText, frames, sources, signal); } catch { /* fall back to frames */ }
+        try { described = await describeFrames(vision, userText, frames, sources, signal, this.sessionId); } catch { /* fall back to frames */ }
         if (signal.aborted) return;
       }
       if (described) {
@@ -130,7 +150,14 @@ export class LiveTurnRunner {
         if (signal.aborted) return;
         partial = "";
         const turn = await collectTurn(
-          streamProvider(provider, apiKey ?? undefined, { model, messages: this.messages, tools: toolDefs, ...reasoning, maxTokens: 4096 }, signal),
+          streamProvider(provider, apiKey ?? undefined, {
+            model,
+            messages: this.messages,
+            tools: toolDefs,
+            ...reasoning,
+            maxTokens: 4096,
+            sessionId: this.sessionId,
+          }, signal),
           track,
         );
         this.messages.push({

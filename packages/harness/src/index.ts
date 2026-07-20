@@ -2,6 +2,7 @@ import type { ChatRequest, ProviderEvent, ProviderInfo } from "./types"
 import { streamAnthropic } from "./anthropic"
 import { streamOpenAIResponses } from "./openai-responses"
 import { streamOpenAIChat } from "./openai-chat"
+import { streamNanobot } from "./nanobot"
 
 export * from "./types"
 export * from "./effort"
@@ -17,6 +18,8 @@ export function streamProvider(
   req: ChatRequest,
   signal: AbortSignal,
 ): AsyncGenerator<ProviderEvent> {
+  if (provider.agentApi === "nanobot")
+    return streamNanobot({ baseURL: provider.baseURL, apiKey, req, signal })
   if (provider.protocol === "anthropic")
     return streamAnthropic({ baseURL: provider.baseURL, apiKey, req, signal, quirks: provider.quirks })
   if (provider.protocol === "openai-chat")

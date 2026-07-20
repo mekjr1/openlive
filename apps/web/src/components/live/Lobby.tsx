@@ -68,7 +68,8 @@ export function Lobby(props: LobbyProps) {
   const { data: provRows = [] } = useQuery({ queryKey: ["providers"], queryFn: api.providers, enabled: !boundAgent });
   const providerId = boundAgent ? null : lobbySettings?.liveProviderId ?? provRows.find((p) => p.isDefault)?.kind ?? provRows[0]?.kind ?? BUILTIN_PROVIDERS[0]!.id;
   const provDef = providerId ? BUILTIN_PROVIDERS.find((p) => p.id === providerId) : null;
-  const keyGap = !boundAgent && !!provDef && !provDef.keyless && provRows.length > 0 && !provRows.some((r) => r.kind === providerId && r.hasKey);
+  const keyGap = !boundAgent && !!provDef && !provDef.keyless && !provDef.apiKeyOptional
+    && provRows.length > 0 && !provRows.some((r) => r.kind === providerId && r.hasKey);
   // No audio input at all (nothing enumerated) — the call can't hear you. Warn, don't
   // block: a transiently-empty list right after mount shouldn't dead-lock Start.
   const micGap = mics.length === 0;

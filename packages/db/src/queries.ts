@@ -9,7 +9,15 @@ import { getDb, withBusyRetry } from "./sqlite";
 
 // Stored shapes. Providers/settings/voice-profiles live in tiny JSON files;
 // chats + messages live in SQLite (append-shaped, growing — see sqlite.ts).
-interface ProviderRow { id: string; name: string; kind: string; apiKeyCiphertext: string | null; keyLast4: string | null; isDefault: boolean }
+interface ProviderRow {
+  id: string;
+  name: string;
+  kind: string;
+  baseURL?: string;
+  apiKeyCiphertext: string | null;
+  keyLast4: string | null;
+  isDefault: boolean;
+}
 interface ChatDbRow { id: string; title: string; created_at: string; updated_at: string | null; agent_id: string | null; cwd: string | null; agent_session_id: string | null }
 
 const PROVIDERS = "providers.json";
@@ -18,8 +26,18 @@ const SETTINGS = "settings.json";
 const readProviders = () => readJson<ProviderRow[]>(PROVIDERS, []);
 
 // ─── Providers ─────────────────────────────────────────────────────────────
+export class ProviderEndpointKeyError extends Error {}
+
 function toProvider(r: ProviderRow): Provider {
-  return { id: r.id, name: r.name, kind: r.kind, keyLast4: r.keyLast4, hasKey: !!r.apiKeyCiphertext, isDefault: !!r.isDefault };
+  return {
+    id: r.id,
+    name: r.name,
+    kind: r.kind,
+    baseURL: r.baseURL,
+    keyLast4: r.keyLast4,
+    hasKey: !!r.apiKeyCiphertext,
+    isDefault: !!r.isDefault,
+  };
 }
 
 export function listProviders(): Provider[] {
@@ -28,12 +46,23 @@ export function listProviders(): Provider[] {
     .sort((a, b) => (Number(b.isDefault) - Number(a.isDefault)) || a.name.localeCompare(b.name));
 }
 
+/** Server-only endpoint/key snapshot from one atomic providers.json read. */
+export function getProviderRuntime(kind: ProviderKind): { provider: Provider; apiKey: string | null } | null {
+  const row = readProviders().find((candidate) => candidate.kind === kind);
+  if (!row) return null;
+  let apiKey: string | null = null;
+  if (row.apiKeyCiphertext) {
+    try { apiKey = decryptSecret(row.apiKeyCiphertext); } catch { /* changed encryption key */ }
+  }
+  return { provider: toProvider(row), apiKey };
+}
+
 export async function createProvider(p: {
-  name: string; kind: ProviderKind; apiKey?: string | null; isDefault?: boolean;
+  name: string; kind: ProviderKind; baseURL?: string | null; apiKey?: string | null; isDefault?: boolean;
 }): Promise<Provider> {
   const key = p.apiKey?.trim() || null; // trim: pasted keys often carry a stray space/newline → 401
   const row: ProviderRow = {
-    id: randomUUID(), name: p.name, kind: p.kind,
+    id: randomUUID(), name: p.name, kind: p.kind, baseURL: p.baseURL?.trim() || undefined,
     apiKeyCiphertext: key ? encryptSecret(key) : null, keyLast4: key ? key.slice(-4) : null,
     isDefault: !!p.isDefault,
   };
@@ -48,16 +77,40 @@ export async function createProvider(p: {
 /** Upsert a provider's key by registry kind, ATOMICALLY. The find-or-create runs
  *  inside the single write transaction, so two concurrent first-time POSTs for the
  *  same kind can't each create a row (the second sees the first's row). */
-export async function upsertProviderByKind(kind: ProviderKind, name: string, apiKey?: string | null): Promise<Provider> {
+export async function upsertProviderByKind(
+  kind: ProviderKind,
+  name: string,
+  apiKey?: string | null,
+  baseURL?: string | null,
+  options: {
+    defaultBaseURL?: string;
+    environmentBaseURL?: string;
+    externalKeyPresent?: boolean;
+  } = {},
+): Promise<Provider> {
   const key = apiKey?.trim() || null;
+  const endpoint = baseURL?.trim() || null;
   let out!: Provider;
   await updateJson<ProviderRow[]>(PROVIDERS, [], (rows) => {
     let row = rows.find((r) => r.kind === kind);
+    const existed = !!row;
     if (!row) {
       row = { id: randomUUID(), name, kind, apiKeyCiphertext: null, keyLast4: null, isDefault: rows.length === 0 };
       rows.push(row);
     }
+    const effectiveExternalKey = !existed && options.externalKeyPresent;
+    if (endpoint && !key && (row.apiKeyCiphertext || effectiveExternalKey)) {
+      const currentBaseURL = row.baseURL
+        || (!existed ? options.environmentBaseURL : undefined)
+        || options.defaultBaseURL;
+      if (currentBaseURL && new URL(currentBaseURL).origin !== new URL(endpoint).origin) {
+        throw new ProviderEndpointKeyError(
+          "Re-enter the Nanobot API key when changing the endpoint origin.",
+        );
+      }
+    }
     if (key) { row.apiKeyCiphertext = encryptSecret(key); row.keyLast4 = key.slice(-4); }
+    if (endpoint) row.baseURL = endpoint;
     out = toProvider(row);
     return rows;
   });
@@ -65,13 +118,14 @@ export async function upsertProviderByKind(kind: ProviderKind, name: string, api
 }
 
 export async function updateProvider(id: string, p: {
-  name?: string; apiKey?: string | null; isDefault?: boolean;
+  name?: string; baseURL?: string | null; apiKey?: string | null; isDefault?: boolean;
 }): Promise<Provider | undefined> {
   let out: Provider | undefined;
   await updateJson<ProviderRow[]>(PROVIDERS, [], (rows) => {
     const row = rows.find((r) => r.id === id);
     if (!row) return rows;
     if (p.name !== undefined) row.name = p.name;
+    if (p.baseURL !== undefined) row.baseURL = p.baseURL?.trim() || undefined;
     const key = p.apiKey?.trim();
     if (key) { row.apiKeyCiphertext = encryptSecret(key); row.keyLast4 = key.slice(-4); }
     if (p.isDefault) { rows.forEach((r) => (r.isDefault = false)); row.isDefault = true; }

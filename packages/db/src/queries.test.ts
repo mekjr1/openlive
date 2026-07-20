@@ -103,4 +103,73 @@ describe("sqlite chat store + JSON migration", () => {
     expect(b.title).toBe(a.title);
     expect(q.listChats()).toHaveLength(1);
   });
+
+  it("persists a self-hosted provider endpoint without exposing its key", async () => {
+    const q = await freshDb();
+    const provider = await q.createProvider({
+      name: "Nanobot",
+      kind: "nanobot",
+      baseURL: "https://nanobot.example/v1",
+      apiKey: "secret-token",
+    });
+
+    expect(provider).toMatchObject({
+      name: "Nanobot",
+      kind: "nanobot",
+      baseURL: "https://nanobot.example/v1",
+      hasKey: true,
+      keyLast4: "oken",
+    });
+    expect(provider).not.toHaveProperty("apiKey");
+    expect(q.getProviderRuntime("nanobot")).toMatchObject({
+      provider: { baseURL: "https://nanobot.example/v1" },
+      apiKey: "secret-token",
+    });
+
+    const updated = await q.updateProvider(provider.id, { baseURL: "http://127.0.0.1:8900/v1" });
+    expect(updated?.baseURL).toBe("http://127.0.0.1:8900/v1");
+    expect(q.listProviders()[0]?.baseURL).toBe("http://127.0.0.1:8900/v1");
+  });
+
+  it("atomically requires the key again when a provider endpoint changes origin", async () => {
+    const q = await freshDb();
+    await q.upsertProviderByKind(
+      "nanobot",
+      "Nanobot",
+      "secret-token",
+      "https://nanobot-a.example/v1",
+      { defaultBaseURL: "http://127.0.0.1:8900/v1" },
+    );
+
+    await expect(q.upsertProviderByKind(
+      "nanobot",
+      "Nanobot",
+      undefined,
+      "https://nanobot-b.example/v1",
+      { defaultBaseURL: "http://127.0.0.1:8900/v1" },
+    )).rejects.toThrow("Re-enter the Nanobot API key");
+
+    expect(q.listProviders()[0]).toMatchObject({
+      baseURL: "https://nanobot-a.example/v1",
+      hasKey: true,
+    });
+  });
+
+  it("protects an environment key during the first stored endpoint update", async () => {
+    const q = await freshDb();
+
+    await expect(q.upsertProviderByKind(
+      "nanobot",
+      "Nanobot",
+      undefined,
+      "https://another.example/v1",
+      {
+        defaultBaseURL: "http://127.0.0.1:8900/v1",
+        environmentBaseURL: "https://environment.example/v1",
+        externalKeyPresent: true,
+      },
+    )).rejects.toThrow("Re-enter the Nanobot API key");
+
+    expect(q.listProviders()).toEqual([]);
+  });
 });

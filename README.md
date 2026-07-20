@@ -162,6 +162,13 @@ pnpm desktop:dev      # runs the web + agent servers and opens the app window
 You can also run it in a browser during development with `pnpm dev`, then open
 `localhost:3000`. Run the tests with `pnpm test`.
 
+### Use Nanobot as the brain
+
+This fork includes a first-class Nanobot provider for a self-hosted, persistent
+agent behind OpenLive's local voice and vision loop. Start `nanobot serve`, select
+**Nanobot** under **Settings → Models**, and enter its `/v1` base URL. See
+[docs/NANOBOT.md](docs/NANOBOT.md) for the API, session, tunnel, and TLS setup.
+
 ## Repo layout
 
 ```
