@@ -9,6 +9,8 @@ export interface Provider {
   id: string;
   name: string;
   kind: ProviderKind;
+  /** Optional endpoint override for providers that can run outside their default host. */
+  baseURL?: string;
   /** Masked for display — never the plaintext key. */
   keyLast4: string | null;
   hasKey: boolean;

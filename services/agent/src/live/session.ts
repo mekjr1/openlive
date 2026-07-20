@@ -131,7 +131,10 @@ export class LiveSession {
     // folder (`boundCwd`, read live so it tracks folder changes). Writes/edits go
     // through the same permission ask the coding agents use; reads are free.
     const fileTools = buildFileTools({ cwd: () => this.boundCwd, ask: (q, o) => this.askPermission(q, o) });
-    this.runner = new LiveTurnRunner([lookTool, clipboardRead, clipboardWrite, openUrl, ...fileTools]);
+    this.runner = new LiveTurnRunner(
+      [lookTool, clipboardRead, clipboardWrite, openUrl, ...fileTools],
+      chatId || undefined,
+    );
 
     ws.on("message", (data: Buffer, isBinary: boolean) => {
       if (isBinary) this.onBinary(data);

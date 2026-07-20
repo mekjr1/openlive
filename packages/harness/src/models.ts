@@ -13,10 +13,15 @@ interface LiveModel {
   raw: any
 }
 
-async function fetchOpenAICompat(baseURL: string, apiKey?: string): Promise<LiveModel[]> {
+async function fetchOpenAICompat(
+  baseURL: string,
+  apiKey?: string,
+  redirect: "follow" | "error" | "manual" = "follow",
+): Promise<LiveModel[]> {
   const res = await fetch(`${baseURL.replace(/\/$/, "")}/models`, {
     headers: apiKey ? { authorization: `Bearer ${apiKey}` } : {},
     signal: AbortSignal.timeout(TIMEOUT),
+    redirect,
   })
   if (!res.ok) throw new Error(`HTTP ${res.status}`)
   const json: any = await res.json()
@@ -81,7 +86,11 @@ export async function fetchModels(provider: ProviderInfo, apiKey?: string): Prom
   let live: LiveModel[] = []
   try {
     if (provider.protocol === "anthropic") live = await fetchAnthropic(provider.baseURL, apiKey)
-    else live = await fetchOpenAICompat(provider.baseURL, apiKey)
+    else live = await fetchOpenAICompat(
+      provider.baseURL,
+      apiKey,
+      provider.agentApi === "nanobot" ? "error" : "follow",
+    )
   } catch {
     // fall through to catalog/snapshot
   }

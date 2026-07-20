@@ -29,9 +29,19 @@ export const api = {
     fetch(`/api/providers/${id}`, { method: "PATCH", body: JSON.stringify({ apiKey }) }).then(j<Provider>),
   removeProviderKey: (id: string) =>
     fetch(`/api/providers/${id}`, { method: "PATCH", body: JSON.stringify({ clear: true }) }).then(j<Provider>),
-  // Upsert a key for a provider by its registry id (creates the DB row if new).
+  // Upsert provider configuration by registry id (creates the DB row if new).
+  configureProvider: (kind: string, config: { apiKey?: string; baseURL?: string }) =>
+    fetch("/api/providers", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ kind, ...config }),
+    }).then(j<Provider>),
   setProviderKey: (kind: string, apiKey: string) =>
-    fetch("/api/providers", { method: "POST", body: JSON.stringify({ kind, apiKey }) }).then(j<Provider>),
+    fetch("/api/providers", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ kind, apiKey }),
+    }).then(j<Provider>),
   models: (provider?: string) =>
     fetch(`/api/models${provider ? `?provider=${encodeURIComponent(provider)}` : ""}`).then(j<ModelInfo[]>),
   settings: () => fetch("/api/settings").then(j<AppSettings & Record<string, string>>),

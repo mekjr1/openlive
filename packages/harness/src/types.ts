@@ -52,6 +52,8 @@ export interface ChatRequest {
   model: string
   messages: Message[]
   tools: ToolDef[]
+  /** Stable caller-owned session identifier for agent-style providers such as Nanobot. */
+  sessionId?: string
   effort?: Effort
   /** Raw reasoning-effort override for the OpenAI Responses API (e.g. "minimal"
    *  for GPT-5, which the Effort enum doesn't expose). Takes precedence over
@@ -90,6 +92,10 @@ export interface ProviderInfo {
   envKeys?: string[]
   /** true for OpenAI-compatible local servers (ollama/llama.cpp) that need no key */
   keyless?: boolean
+  /** The endpoint can be local/keyless or remote/keyed; do not block setup without a key. */
+  apiKeyOptional?: boolean
+  /** Agent-style API whose server owns history and tool execution. */
+  agentApi?: "nanobot"
   /** wire-format deviations from the protocol's canonical shape */
   quirks?: ProviderQuirks
   /** user added this as a custom endpoint */

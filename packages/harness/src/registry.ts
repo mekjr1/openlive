@@ -8,6 +8,30 @@ import type { ProviderInfo } from "./types"
  */
 export interface BuiltinProvider extends ProviderInfo {
   catalogId?: string
+  /** Optional environment override for a self-hosted provider endpoint. */
+  baseURLEnv?: string
+}
+
+const LOOPBACK_HOSTS = new Set(["localhost", "127.0.0.1", "::1", "[::1]"])
+
+/** Normalize a Nanobot endpoint and refuse plaintext transport off the local machine. */
+export function normalizeNanobotBaseURL(value: string): string {
+  let url: URL
+  try {
+    url = new URL(value.trim())
+  } catch {
+    throw new Error("Enter a valid Nanobot URL.")
+  }
+  if (url.protocol !== "http:" && url.protocol !== "https:")
+    throw new Error("Nanobot URL must use http or https.")
+  if (url.username || url.password)
+    throw new Error("Do not put credentials in the Nanobot URL.")
+  if (url.protocol === "http:" && !LOOPBACK_HOSTS.has(url.hostname))
+    throw new Error("Remote Nanobot URLs must use https. Use http only for localhost or an SSH tunnel.")
+  url.search = ""
+  url.hash = ""
+  if (url.pathname === "/") url.pathname = "/v1"
+  return url.toString().replace(/\/$/, "")
 }
 
 export const BUILTIN_PROVIDERS: BuiltinProvider[] = [
@@ -40,6 +64,19 @@ export const BUILTIN_PROVIDERS: BuiltinProvider[] = [
     envKeys: ["MINIMAX_API_KEY"],
     catalogId: "minimax",
     quirks: { noCacheControl: true, noThinking: true, bearerAuth: true },
+  },
+  {
+    // Nanobot is an agent API, not a raw model endpoint. It owns conversation
+    // history and tools, so the dedicated adapter sends one user turn plus a
+    // stable session_id instead of replaying OpenLive's provider-side loop.
+    id: "nanobot",
+    name: "Nanobot",
+    protocol: "openai-chat",
+    baseURL: "http://127.0.0.1:8900/v1",
+    baseURLEnv: "NANOBOT_API_URL",
+    envKeys: ["NANOBOT_API_KEY"],
+    apiKeyOptional: true,
+    agentApi: "nanobot",
   },
   {
     // Local Ollama. Speaks the OpenAI Responses API (/v1/responses, Ollama
@@ -162,6 +199,7 @@ export const MODEL_SNAPSHOT: Record<string, string[]> = {
   // MiniMax-M3 (1M ctx, vision) and M2.5 (vision) support images over the
   // Anthropic-compat endpoint; M2 is text-only.
   minimax: ["MiniMax-M3", "MiniMax-M2.5", "MiniMax-M2.5-highspeed"],
+  nanobot: ["nanobot"],
   // ponytail: guesses so the picker has a default before /v1/models loads. Local
   // depends on what you've pulled; cloud ids carry the `-cloud` suffix. Live fetch
   // corrects both the moment the server/key is reachable.
